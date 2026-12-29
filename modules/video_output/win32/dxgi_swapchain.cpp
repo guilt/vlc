@@ -188,10 +188,36 @@ void DXGI_SelectSwapchainColorspace(dxgi_swapchain *display, const libvlc_video_
     }
 
     if (match_display)
-    if (SUCCEEDED(display->dxgiswapChain->GetContainingOutput(&dxgiOutput)))
     {
+        HMONITOR hMonitor = NULL;
+        DXGI_SWAP_CHAIN_DESC scd;
+        if (SUCCEEDED(display->dxgiswapChain->GetDesc(&scd)) && scd.OutputWindow)
+            hMonitor = MonitorFromWindow(scd.OutputWindow, MONITOR_DEFAULTTONEAREST);
+
+        if (hMonitor)
+        {
+            ComPtr<IDXGIDevice> dxgiDevice;
+            ComPtr<IDXGIAdapter> dxgiAdapter;
+            if (SUCCEEDED(display->dxgiswapChain->GetDevice(IID_PPV_ARGS(&dxgiDevice))) &&
+                SUCCEEDED(dxgiDevice->GetAdapter(&dxgiAdapter)))
+            {
+                for (UINT i = 0; !dxgiOutput.Get(); i++)
+                {
+                    ComPtr<IDXGIOutput> candidate;
+                    if (FAILED(dxgiAdapter->EnumOutputs(i, &candidate)))
+                        break;
+                    DXGI_OUTPUT_DESC desc;
+                    if (SUCCEEDED(candidate->GetDesc(&desc)) && desc.Monitor == hMonitor)
+                        dxgiOutput = candidate;
+                }
+            }
+        }
+
+        if (!dxgiOutput.Get())
+            display->dxgiswapChain->GetContainingOutput(&dxgiOutput);
+
         ComPtr<IDXGIOutput6> dxgiOutput6;
-        if (SUCCEEDED(dxgiOutput.As(&dxgiOutput6)))
+        if (dxgiOutput.Get() && SUCCEEDED(dxgiOutput.As(&dxgiOutput6)))
         {
             DXGI_OUTPUT_DESC1 desc1;
             if (SUCCEEDED(dxgiOutput6->GetDesc1(&desc1 )))

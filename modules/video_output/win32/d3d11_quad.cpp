@@ -224,14 +224,19 @@ void (D3D11_UpdateQuadOpacity)(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d11_q
         D3D_UpdateQuadOpacity(&quad->generic, old);
 }
 
-void (D3D11_UpdateQuadLuminanceScale)(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d11_quad_t *quad, float luminanceScale)
+void (D3D11_UpdateQuadLuminanceScale)(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d11_quad_t *quad,
+                                      float luminanceScale, float sourceLuminance)
 {
     float old = quad->generic.shaderConstants->LuminanceScale;
-    if (!D3D_UpdateQuadLuminanceScale(&quad->generic, luminanceScale))
+    float oldSource = quad->generic.shaderConstants->SourceLuminance;
+    if (!D3D_UpdateQuadLuminanceScale(&quad->generic, luminanceScale, sourceLuminance))
         return;
 
     if (!ShaderUpdateConstants(o, d3d_dev, quad, PS_CONST_LUMI_BOUNDS, quad->generic.shaderConstants))
-        D3D_UpdateQuadLuminanceScale(&quad->generic, old);
+    {
+        quad->generic.shaderConstants->LuminanceScale = old;
+        quad->generic.shaderConstants->SourceLuminance = oldSource;
+    }
 }
 
 void (D3D11_UpdateViewpoint)(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d11_quad_t *quad,

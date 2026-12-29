@@ -53,7 +53,8 @@ typedef struct {
     FLOAT LuminanceScale;
     FLOAT BoundaryX;
     FLOAT BoundaryY;
-    FLOAT padding[48]; // 256 bytes alignment
+    FLOAT SourceLuminance;
+    FLOAT padding[47]; // 256 bytes alignment
 } PS_CONSTANT_BUFFER;
 
 typedef struct {
@@ -114,8 +115,11 @@ static inline void D3D_ShaderBlobRelease(d3d_shader_blob *blob)
 float D3D_GetFormatLuminance(vlc_object_t *, const video_format_t *);
 #define D3D_GetFormatLuminance(a,b)  D3D_GetFormatLuminance(VLC_OBJECT(a),b)
 
+float D3D_GetFormatSourceLuminance(vlc_object_t *, const video_format_t *);
+#define D3D_GetFormatSourceLuminance(a,b)  D3D_GetFormatSourceLuminance(VLC_OBJECT(a),b)
+
 bool D3D_UpdateQuadOpacity(d3d_quad_t *, float opacity);
-bool D3D_UpdateQuadLuminanceScale(d3d_quad_t *, float luminanceScale);
+bool D3D_UpdateQuadLuminanceScale(d3d_quad_t *, float luminanceScale, float sourceLuminance);
 
 void D3D_SetupQuad(vlc_object_t *, const video_format_t *, d3d_quad_t *,
                    const display_info_t *);

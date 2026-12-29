@@ -58,6 +58,15 @@ float (D3D_GetFormatLuminance)(vlc_object_t *o, const video_format_t *fmt)
     }
 }
 
+float (D3D_GetFormatSourceLuminance)(vlc_object_t *o, const video_format_t *fmt)
+{
+    if (fmt->mastering.max_luminance)
+        return fmt->mastering.max_luminance / 10000.0f;
+    if (fmt->transfer == TRANSFER_FUNC_SMPTE_ST2084)
+        return 1000.0f;
+    return D3D_GetFormatLuminance(o, fmt);
+}
+
 struct xy_primary {
     double x, y;
 };
@@ -270,12 +279,14 @@ bool D3D_UpdateQuadOpacity(d3d_quad_t *quad, float opacity)
     return true;
 }
 
-bool D3D_UpdateQuadLuminanceScale(d3d_quad_t *quad, float luminanceScale)
+bool D3D_UpdateQuadLuminanceScale(d3d_quad_t *quad, float luminanceScale, float sourceLuminance)
 {
-    if (quad->shaderConstants->LuminanceScale == luminanceScale)
+    if (quad->shaderConstants->LuminanceScale == luminanceScale &&
+        quad->shaderConstants->SourceLuminance == sourceLuminance)
         return false;
 
     quad->shaderConstants->LuminanceScale = luminanceScale;
+    quad->shaderConstants->SourceLuminance = sourceLuminance;
     return true;
 }
 
@@ -322,6 +333,7 @@ void D3D_SetupQuad(vlc_object_t *o, const video_format_t *fmt, d3d_quad_t *quad,
                    const display_info_t *displayFormat)
 {
     quad->shaderConstants->LuminanceScale = (float)displayFormat->luminance_peak / D3D_GetFormatLuminance(o, fmt);
+    quad->shaderConstants->SourceLuminance = D3D_GetFormatSourceLuminance(o, fmt);
 
     /* pixel shader constant buffer */
     quad->shaderConstants->Opacity = 1.0;

@@ -43,6 +43,7 @@ cbuffer PS_CONSTANT_BUFFER : register(b0)\n\
     float Opacity;\n\
     float LuminanceScale;\n\
     float2 Boundary;\n\
+    float SourceLuminance;\n\
 };\n\
 Texture2D shaderTexture[TEXTURE_RESOURCES];\n\
 SamplerState normalSampler : register(s0);\n\
@@ -55,6 +56,7 @@ struct PS_INPUT\n\
 };\n\
 \n\
 #define TONE_MAP_HABLE       1\n\
+#define TONE_MAP_BT2390      2\n\
 \n\
 #define SRC_TRANSFER_709     1\n\
 #define SRC_TRANSFER_PQ      2\n\
@@ -102,14 +104,39 @@ inline float inverse_HLG(float x){\n\
     const float B67_a = 0.17883277;\n\
     const float B67_b = 0.28466892;\n\
     const float B67_c = 0.55991073;\n\
-    const float B67_inv_r2 = 4.0; /* 1/0.5² */\n\
     if (x <= 0.5)\n\
-        x = x * x * B67_inv_r2;\n\
+        x = x * x / 3.0;\n\
     else\n\
-        x = exp((x - B67_c) / B67_a) + B67_b;\n\
+        x = (exp((x - B67_c) / B67_a) + B67_b) / 12.0;\n\
     return x;\n\
 }\n\
 #endif\n\
+\n\
+inline float pqOETF(float x) {\n\
+    const float m1 = 2610.0 / (4096.0 * 4);\n\
+    const float m2 = (2523.0 / 4096.0) * 128.0;\n\
+    const float c1 = 3424.0 / 4096.0;\n\
+    const float c2 = (2413.0 / 4096.0) * 32.0;\n\
+    const float c3 = (2392.0 / 4096.0) * 32.0;\n\
+    x = pow(max(x, 0.0), m1);\n\
+    return pow((c1 + c2 * x) / (1.0 + c3 * x), m2);\n\
+}\n\
+inline float3 pqOETF(float3 x) {\n\
+    return float3(pqOETF(x.x), pqOETF(x.y), pqOETF(x.z));\n\
+}\n\
+inline float pqEOTF(float x) {\n\
+    const float m1 = 2610.0 / (4096.0 * 4);\n\
+    const float m2 = (2523.0 / 4096.0) * 128.0;\n\
+    const float c1 = 3424.0 / 4096.0;\n\
+    const float c2 = (2413.0 / 4096.0) * 32.0;\n\
+    const float c3 = (2392.0 / 4096.0) * 32.0;\n\
+    x = pow(max(x, 0.0), 1.0 / m2);\n\
+    x = max(x - c1, 0.0) / (c2 - c3 * x);\n\
+    return pow(max(x, 0.0), 1.0 / m1);\n\
+}\n\
+inline float3 pqEOTF(float3 x) {\n\
+    return float3(pqEOTF(x.x), pqEOTF(x.y), pqEOTF(x.z));\n\
+}\n\
 \n\
 inline float3 sourceToLinear(float3 rgb) {\n\
 #if (SRC_TO_LINEAR==SRC_TRANSFER_PQ)\n\
@@ -128,8 +155,8 @@ inline float3 sourceToLinear(float3 rgb) {\n\
     rgb.g = inverse_HLG(rgb.g);\n\
     rgb.b = inverse_HLG(rgb.b);\n\
     float3 ootf_2020 = float3(0.2627, 0.6780, 0.0593);\n\
-    float ootf_ys = 1000 * dot(ootf_2020, rgb);\n\
-    return rgb * pow(ootf_ys, 0.200);\n\
+    float ootf_ys = dot(ootf_2020, rgb);\n\
+    return rgb * 100.0 * pow(ootf_ys, 0.200);\n\
 #elif (SRC_TO_LINEAR==SRC_TRANSFER_709)\n\
     return pow(rgb, 1.0 / 0.45);\n\
 #elif (SRC_TO_LINEAR==SRC_TRANSFER_SRGB)\n\
@@ -163,6 +190,21 @@ inline float3 toneMapping(float3 rgb) {\n\
 #if (TONE_MAPPING==TONE_MAP_HABLE)\n\
     const float3 HABLE_DIV = hable(11.2);\n\
     rgb = hable(rgb) / HABLE_DIV;\n\
+#elif (TONE_MAPPING==TONE_MAP_BT2390)\n\
+    float dp = 100.0;\n\
+    float srcPeakPQ = pqOETF(clamp(SourceLuminance / 10000.0, 0.0, 1.0));\n\
+    float dstPeakPQ = pqOETF(dp / 10000.0);\n\
+    float maxLum = dstPeakPQ / max(srcPeakPQ, 1e-6);\n\
+    float ks = max(1.5 * maxLum - 0.5, 0.0);\n\
+    float3 pq = pqOETF(clamp(rgb / dp, 0.0, 1.0));\n\
+    float3 e1 = min(pq / max(srcPeakPQ, 1e-6), 1.0);\n\
+    float3 t = clamp((e1 - ks) / max(1.0 - ks, 1e-6), 0.0, 1.0);\n\
+    float3 t2 = t * t;\n\
+    float3 t3 = t2 * t;\n\
+    float3 e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks) + (-2.0 * t3 + 3.0 * t2) * maxLum;\n\
+    float3 mapped = lerp(e1, e2, step(ks, e1));\n\
+    float3 lin = pqEOTF(mapped * srcPeakPQ);\n\
+    rgb = clamp(lin * (10000.0 / dp), 0.0, 1.0);\n\
 #endif\n\
     return rgb;\n\
 }\n\
@@ -609,7 +651,7 @@ HRESULT (D3D_CompilePixelShader)(vlc_object_t *o,
                     if (transfer == TRANSFER_FUNC_SMPTE_ST2084 || transfer == TRANSFER_FUNC_HLG)
                     {
                         /* HDR tone mapping */
-                        psz_tone_mapping = "TONE_MAP_HABLE";
+                        psz_tone_mapping = "TONE_MAP_BT2390";
                     }
                 }
                 else

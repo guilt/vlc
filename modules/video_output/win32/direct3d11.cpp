@@ -1035,10 +1035,9 @@ static void PreparePicture(vout_display_t *vd, picture_t *picture,
         sys->d3dregions      = subpicture_regions;
     }
 
-    if (picture->format.mastering.max_luminance)
-    {
-        D3D11_UpdateQuadLuminanceScale(vd, sys->d3d_dev, &sys->picQuad, (float)sys->display.luminance_peak / D3D_GetFormatLuminance(VLC_OBJECT(vd), &picture->format));
-    }
+    D3D11_UpdateQuadLuminanceScale(vd, sys->d3d_dev, &sys->picQuad,
+                                   (float)sys->display.luminance_peak / D3D_GetFormatLuminance(VLC_OBJECT(vd), &picture->format),
+                                   D3D_GetFormatSourceLuminance(VLC_OBJECT(vd), &picture->format));
 
     /* Render the quad */
     ID3D11ShaderResourceView **renderSrc;
