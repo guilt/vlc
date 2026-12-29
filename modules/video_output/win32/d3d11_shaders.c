@@ -58,6 +58,7 @@ static const char* globPixelShaderDefault = "\
     float BoundaryX;\n\
     float BoundaryY;\n\
     float LuminanceScale;\n\
+    float SourceLuminance;\n\
   };\n\
   cbuffer PS_COLOR_TRANSFORM : register(b1)\n\
   {\n\
@@ -85,12 +86,37 @@ static const char* globPixelShaderDefault = "\
       const float B67_a = 0.17883277;\n\
       const float B67_b = 0.28466892;\n\
       const float B67_c = 0.55991073;\n\
-      const float B67_inv_r2 = 4.0; /* 1/0.5² */\n\
       if (x <= 0.5)\n\
-          x = x * x * B67_inv_r2;\n\
+          x = x * x / 3.0;\n\
       else\n\
-          x = exp((x - B67_c) / B67_a) + B67_b;\n\
+          x = (exp((x - B67_c) / B67_a) + B67_b) / 12.0;\n\
       return x;\n\
+  }\n\
+  \n\
+  inline float pqOETF(float x) {\n\
+      const float m1 = 2610.0 / (4096.0 * 4);\n\
+      const float m2 = (2523.0 / 4096.0) * 128.0;\n\
+      const float c1 = 3424.0 / 4096.0;\n\
+      const float c2 = (2413.0 / 4096.0) * 32.0;\n\
+      const float c3 = (2392.0 / 4096.0) * 32.0;\n\
+      x = pow(max(x, 0.0), m1);\n\
+      return pow((c1 + c2 * x) / (1.0 + c3 * x), m2);\n\
+  }\n\
+  inline float3 pqOETF(float3 x) {\n\
+      return float3(pqOETF(x.x), pqOETF(x.y), pqOETF(x.z));\n\
+  }\n\
+  inline float pqEOTF(float x) {\n\
+      const float m1 = 2610.0 / (4096.0 * 4);\n\
+      const float m2 = (2523.0 / 4096.0) * 128.0;\n\
+      const float c1 = 3424.0 / 4096.0;\n\
+      const float c2 = (2413.0 / 4096.0) * 32.0;\n\
+      const float c3 = (2392.0 / 4096.0) * 32.0;\n\
+      x = pow(max(x, 0.0), 1.0 / m2);\n\
+      x = max(x - c1, 0.0) / (c2 - c3 * x);\n\
+      return pow(max(x, 0.0), 1.0 / m1);\n\
+  }\n\
+  inline float3 pqEOTF(float3 x) {\n\
+      return float3(pqEOTF(x.x), pqEOTF(x.y), pqEOTF(x.z));\n\
   }\n\
   \n\
   inline float4 sourceToLinear(float4 rgb) {\n\
@@ -286,13 +312,12 @@ HRESULT D3D11_CompilePixelShader(vlc_object_t *o, d3d11_handle_t *hd3d, bool leg
                 src_transfer = TRANSFER_FUNC_LINEAR;
                 break;
             case TRANSFER_FUNC_HLG:
-                psz_src_transform = "const float alpha_gain = 2000; /* depends on the display output */\n"
-                                    "rgb.r = inverse_HLG(rgb.r);\n"
+                psz_src_transform = "rgb.r = inverse_HLG(rgb.r);\n"
                                     "rgb.g = inverse_HLG(rgb.g);\n"
                                     "rgb.b = inverse_HLG(rgb.b);\n"
                                     "float3 ootf_2020 = float3(0.2627, 0.6780, 0.0593);\n"
-                                    "float ootf_ys = alpha_gain * dot(ootf_2020, rgb);\n"
-                                    "return rgb * pow(ootf_ys, 0.200)";
+                                    "float ootf_ys = dot(ootf_2020, rgb);\n"
+                                    "return rgb * 100.0 * pow(ootf_ys, 0.200)";
                 src_transfer = TRANSFER_FUNC_LINEAR;
                 break;
             case TRANSFER_FUNC_BT709:
@@ -326,9 +351,20 @@ HRESULT D3D11_CompilePixelShader(vlc_object_t *o, d3d11_handle_t *hd3d, bool leg
                     {
                         /* HDR tone mapping */
                         psz_tone_mapping =
-                            "static const float4 HABLE_DIV = hable(11.2);\n"
-                            "rgb = hable(rgb * LuminanceScale) / HABLE_DIV;\n"
-                            "return rgb";
+                            "float dp = 100.0;\n"
+                            "float srcPeakPQ = pqOETF(clamp(SourceLuminance / 10000.0, 0.0, 1.0));\n"
+                            "float dstPeakPQ = pqOETF(dp / 10000.0);\n"
+                            "float maxLum = dstPeakPQ / max(srcPeakPQ, 1e-6);\n"
+                            "float ks = max(1.5 * maxLum - 0.5, 0.0);\n"
+                            "float3 pq = pqOETF(clamp(rgb.rgb * LuminanceScale / dp, 0.0, 1.0));\n"
+                            "float3 e1 = min(pq / max(srcPeakPQ, 1e-6), 1.0);\n"
+                            "float3 t = clamp((e1 - ks) / max(1.0 - ks, 1e-6), 0.0, 1.0);\n"
+                            "float3 t2 = t * t;\n"
+                            "float3 t3 = t2 * t;\n"
+                            "float3 e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks) + (-2.0 * t3 + 3.0 * t2) * maxLum;\n"
+                            "float3 mapped = lerp(e1, e2, step(ks, e1));\n"
+                            "float3 lin = pqEOTF(mapped * srcPeakPQ);\n"
+                            "return float4(clamp(lin * (10000.0 / dp), 0.0, 1.0), rgb.a)";
                     }
                 }
                 else
@@ -544,6 +580,16 @@ float GetFormatLuminance(vlc_object_t *o, const video_format_t *fmt)
             msg_Dbg(o, "unhandled source transfer %d", fmt->transfer);
             return DEFAULT_BRIGHTNESS;
     }
+}
+
+#undef GetFormatSourceLuminance
+float GetFormatSourceLuminance(vlc_object_t *o, const video_format_t *fmt)
+{
+    if (fmt->mastering.max_luminance)
+        return fmt->mastering.max_luminance / 10000.0f;
+    if (fmt->transfer == TRANSFER_FUNC_SMPTE_ST2084)
+        return 1000.0f;
+    return GetFormatLuminance(o, fmt);
 }
 
 HRESULT D3D11_CreateRenderTargets( d3d11_device_t *d3d_dev, ID3D11Resource *texture,

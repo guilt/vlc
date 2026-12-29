@@ -1216,10 +1216,12 @@ static void Prepare(vout_display_t *vd, picture_t *picture, subpicture_t *subpic
         sys->d3dregions      = subpicture_regions;
     }
 
+    D3D11_UpdateQuadLuminanceScale(vd, &sys->d3d_dev, &sys->picQuad,
+                                   (float)sys->display.luminance_peak / GetFormatLuminance(VLC_OBJECT(vd), &picture->format),
+                                   GetFormatSourceLuminance(VLC_OBJECT(vd), &picture->format));
+
     if (picture->format.mastering.max_luminance)
     {
-        D3D11_UpdateQuadLuminanceScale(vd, &sys->d3d_dev, &sys->picQuad, (float)sys->display.luminance_peak / GetFormatLuminance(VLC_OBJECT(vd), &picture->format));
-
         if (sys->dxgiswapChain4)
         {
             DXGI_HDR_METADATA_HDR10 hdr10 = {0};
@@ -1392,26 +1394,54 @@ static bool canHandleConversion(const dxgi_color_space *src, const dxgi_color_sp
 }
 #endif
 
-static IDXGIOutput *GetDXGIOutput(IDXGISwapChain1 *dxgiswapChain, d3d11_device_t *d3d_dev)
+static IDXGIOutput *GetDXGIOutput(IDXGISwapChain1 *dxgiswapChain, d3d11_device_t *d3d_dev,
+                                  HWND outputWindow)
 {
     IDXGIOutput *dxgiOutput = NULL;
-    if (FAILED(IDXGISwapChain_GetContainingOutput( dxgiswapChain, &dxgiOutput )))
+    IDXGIAdapter *dxgiadapter = D3D11DeviceAdapter(d3d_dev->d3ddevice);
+
+    DXGI_SWAP_CHAIN_DESC scd;
+    if (SUCCEEDED(IDXGISwapChain_GetDesc(dxgiswapChain, &scd)) && scd.OutputWindow)
+        outputWindow = scd.OutputWindow;
+
+    if (dxgiadapter != NULL && outputWindow != NULL)
     {
-        // GetContainingOutput fails in UWP
-        IDXGIAdapter *dxgiadapter = D3D11DeviceAdapter(d3d_dev->d3ddevice);
-        if (likely(dxgiadapter!=NULL)) {
-            // Get the first usable output (monitor)
-            for (UINT adapter=0;;adapter++)
+        HMONITOR hMonitor = MonitorFromWindow(outputWindow, MONITOR_DEFAULTTONEAREST);
+        for (UINT i = 0; hMonitor != NULL; i++)
+        {
+            IDXGIOutput *output = NULL;
+            HRESULT hr = IDXGIAdapter_EnumOutputs(dxgiadapter, i, &output);
+            if (FAILED(hr))
+                break;
+            DXGI_OUTPUT_DESC desc;
+            if (SUCCEEDED(IDXGIOutput_GetDesc(output, &desc)) && desc.Monitor == hMonitor)
             {
-                HRESULT hr = IDXGIAdapter_EnumOutputs(dxgiadapter, adapter, &dxgiOutput);
-                if (SUCCEEDED(hr))
-                    break;
-                if (hr == DXGI_ERROR_NOT_FOUND) // no more adapters
-                    break;
+                dxgiOutput = output;
+                break;
             }
-            IDXGIAdapter_Release(dxgiadapter);
+            IDXGIOutput_Release(output);
         }
     }
+
+    if (dxgiOutput == NULL)
+        IDXGISwapChain_GetContainingOutput(dxgiswapChain, &dxgiOutput);
+
+    if (dxgiOutput == NULL && dxgiadapter != NULL)
+    {
+        // GetContainingOutput fails in UWP
+        // Get the first usable output (monitor)
+        for (UINT i=0;;i++)
+        {
+            HRESULT hr = IDXGIAdapter_EnumOutputs(dxgiadapter, i, &dxgiOutput);
+            if (SUCCEEDED(hr))
+                break;
+            if (hr == DXGI_ERROR_NOT_FOUND) // no more adapters
+                break;
+        }
+    }
+
+    if (dxgiadapter != NULL)
+        IDXGIAdapter_Release(dxgiadapter);
     return dxgiOutput;
 }
 
@@ -1486,7 +1516,7 @@ static void D3D11SetColorSpace(vout_display_t *vd)
 
 #ifdef HAVE_DXGI1_6_H
     if (sys->hdrMode == hdr_Auto || sys->hdrMode == hdr_Fake) // match the screen
-    if ((dxgiOutput = GetDXGIOutput( sys->dxgiswapChain, &sys->d3d_dev )) != NULL)
+    if ((dxgiOutput = GetDXGIOutput( sys->dxgiswapChain, &sys->d3d_dev, sys->sys.hvideownd )) != NULL)
     {
         IDXGIOutput6 *dxgiOutput6 = NULL;
         if (SUCCEEDED(IDXGIOutput_QueryInterface( dxgiOutput, &IID_IDXGIOutput6, (void **)&dxgiOutput6 )))

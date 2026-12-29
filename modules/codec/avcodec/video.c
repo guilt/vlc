@@ -344,7 +344,8 @@ static int lavc_UpdateVideoFormat(decoder_t *dec, AVCodecContext *ctx,
     dec->fmt_out.video.pose = dec->fmt_in.video.pose;
     if ( dec->fmt_in.video.mastering.max_luminance )
         dec->fmt_out.video.mastering = dec->fmt_in.video.mastering;
-    dec->fmt_out.video.lighting = dec->fmt_in.video.lighting;
+    if ( dec->fmt_in.video.lighting.MaxCLL || dec->fmt_in.video.lighting.MaxFALL )
+        dec->fmt_out.video.lighting = dec->fmt_in.video.lighting;
 
     return decoder_UpdateVideoFormat(dec);
 }

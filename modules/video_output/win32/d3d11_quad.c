@@ -606,15 +606,21 @@ void D3D11_UpdateQuadOpacity(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d_quad_
 }
 
 #undef D3D11_UpdateQuadLuminanceScale
-void D3D11_UpdateQuadLuminanceScale(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d_quad_t *quad, float luminanceScale)
+void D3D11_UpdateQuadLuminanceScale(vlc_object_t *o, d3d11_device_t *d3d_dev, d3d_quad_t *quad, float luminanceScale, float sourceLuminance)
 {
-    if (quad->shaderConstants.LuminanceScale == luminanceScale)
+    if (quad->shaderConstants.LuminanceScale == luminanceScale &&
+        quad->shaderConstants.SourceLuminance == sourceLuminance)
         return;
 
     float old = quad->shaderConstants.LuminanceScale;
+    float oldSource = quad->shaderConstants.SourceLuminance;
     quad->shaderConstants.LuminanceScale = luminanceScale;
+    quad->shaderConstants.SourceLuminance = sourceLuminance;
     if (!D3D11_ShaderUpdateConstants(o, d3d_dev, quad))
+    {
         quad->shaderConstants.LuminanceScale = old;
+        quad->shaderConstants.SourceLuminance = oldSource;
+    }
 }
 
 struct xy_primary {
@@ -832,6 +838,7 @@ int D3D11_SetupQuad(vlc_object_t *o, d3d11_device_t *d3d_dev, const video_format
     const bool RGB_shader = IsRGBShader(quad->formatInfo);
 
     quad->shaderConstants.LuminanceScale = (float)displayFormat->luminance_peak / GetFormatLuminance(o, fmt);
+    quad->shaderConstants.SourceLuminance = GetFormatSourceLuminance(o, fmt);
 
     /* pixel shader constant buffer */
     quad->shaderConstants.Opacity = 1.0;
